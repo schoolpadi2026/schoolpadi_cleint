@@ -10,7 +10,8 @@ export function SchoolProvider({ children }) {
     if (!isApiAuth()) return getSession();
     const result = await authApi.me();
     const membership = result.membership && result.school ? { ...result.membership, school_archived: result.school.status !== "active", school: result.school, role_key: result.role?.key || "", role_name: result.role?.name || "Member", permissions: result.permissions || [], linkedStudentIds: [] } : null;
-    return { user: result.user, memberships: membership ? [membership] : [], membershipConflict: false };
+    const academicContext = result.academic_context ? { sessionId: result.academic_context.session_id, termId: result.academic_context.term_id, session: result.academic_context.session, term: result.academic_context.term, isActive: result.academic_context.is_active } : null;
+    return { user: result.user, memberships: membership ? [membership] : [], membershipConflict: false, academicContext };
   });
   const [state, setState] = useState({ loading: true, user: null, memberships: [], membershipConflict: false, academicContext: null });
   const [error, setError] = useState(null);

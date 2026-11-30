@@ -114,17 +114,17 @@ function DashboardPage() {
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      <DashboardHero stats={stats} roleName={data.roleName || roleName} />
+      <DashboardHero stats={{ ...stats, feesDemo: data.sources?.fees === "demo" }} roleName={data.roleName || roleName} />
 
       <div className="grid gap-4 lg:grid-cols-[1.65fr_1fr] lg:items-start">
         <div className="space-y-4">
           <TodayAttendanceCard counts={attendance} />
           <PendingAdmissionsCard rows={admissions} />
-          <FeeAlertsCard rows={outstanding} />
+          <FeeAlertsCard rows={outstanding} source={data.sources?.fees === "demo" ? "Demo sample" : null} />
         </div>
         <div className="space-y-4">
-          <AnnouncementsCard items={announcements} />
-          <TodayTimetableCard entries={timetable} />
+          <AnnouncementsCard items={announcements} source={data.sources?.announcements === "demo" ? "Demo sample" : null} />
+          <TodayTimetableCard entries={timetable} source={data.sources?.timetable === "demo" ? "Demo sample" : null} />
           <WorkspaceCard />
         </div>
       </div>

@@ -1,13 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { AlertCircle } from "lucide-react";
 
-export default function FeeAlertsCard({ rows }) {
+export default function FeeAlertsCard({ rows, source }) {
   return (
     <div className="sp-card p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3">
         <h2 className="font-heading text-[15px] font-bold tracking-tight text-slate-900">
           Outstanding balances
         </h2>
+        {source ? <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">{source}</span> : null}
         <Link
           to="/fees"
           className="text-[12px] font-semibold text-primary hover:underline"

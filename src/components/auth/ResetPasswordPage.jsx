@@ -66,7 +66,7 @@ export function ResetPasswordPage() {
       <AuthError>{error}</AuthError>
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-2">
-          <Label htmlFor="reset-password">New password</Label>
+          <Label htmlFor="reset-password">New password (at least 12 characters)</Label>
           <div className="relative">
             <Lock
               className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -81,6 +81,7 @@ export function ResetPasswordPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="h-12 pl-10"
+              minLength={12}
               required
             />
           </div>
@@ -100,6 +101,7 @@ export function ResetPasswordPage() {
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               className="h-12 pl-10"
+              minLength={12}
               required
             />
           </div>

@@ -101,7 +101,7 @@ export default function DashboardHero({ stats, roleName: roleLabel }) {
         <StatCard
           label="Fee collection"
           value={`${stats.collectionRate}%`}
-          hint={`${stats.collected} collected of ${stats.expected}`}
+          hint={`${stats.collected} collected of ${stats.expected}${stats.feesDemo ? " · Demo sample" : ""}`}
           icon={Banknote}
           tone="primary"
         />
