@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Download, Printer } from "lucide-react";
 import PageHeader from "@/components/shared/PageHeader";
@@ -11,6 +12,9 @@ import { useSchool } from "@/contexts/SchoolContext";
 import EmptyState from "@/components/shared/EmptyState";
 import { downloadCsv } from "@/lib/csv";
 import { fullName, naira, shortDate } from "@/lib/format";
+import { academicResultsSummary, financeSummary } from "@/lib/schoolService";
+import { isApiAuth } from "@/lib/authApi";
+import { summarizeSubjectResults } from "@/lib/grading";
 
 export const Route = createFileRoute("/_authed/reports")({
   head: () => ({ meta: [{ title: "Reports · SchoolPadi" }] }),
@@ -18,7 +22,8 @@ export const Route = createFileRoute("/_authed/reports")({
 });
 
 function ReportsPage() {
-  const { can, academicContext } = useSchool();
+  const { can, academicContext, school, schoolId } = useSchool();
+  const apiMode = isApiAuth();
   const [tab, setTab] = useState("academic");
   const [classId, setClassId] = useState("");
 
@@ -30,6 +35,11 @@ function ReportsPage() {
     },
     limit: 300,
     enabled: allowed,
+  });
+  const academicSummary = useQuery({
+    queryKey: ["academic-results-summary", schoolId, classId, academicContext?.sessionId, academicContext?.termId],
+    queryFn: () => academicResultsSummary({ class_id: classId || undefined, academic_session_id: academicContext?.sessionId, academic_term_id: academicContext?.termId }),
+    enabled: apiMode && allowed && Boolean(schoolId),
   });
   const attendance = useResource("attendance", {
     filter: classId ? { class_id: classId } : {},
@@ -44,36 +54,21 @@ function ReportsPage() {
     limit: 300,
     enabled: allowed && can("fees.view"),
   });
+  const financialSummary = useQuery({
+    queryKey: ["finance-summary", schoolId, classId, academicContext?.sessionId, academicContext?.termId],
+    queryFn: () => financeSummary({ class_id: classId || undefined, academic_session_id: academicContext?.sessionId, academic_term_id: academicContext?.termId }),
+    enabled: apiMode && allowed && can("fees.view") && Boolean(schoolId),
+  });
   const admissions = useResource("admissions", {
     limit: 300,
     enabled: allowed,
   });
 
-  const academic = useMemo(() => {
-    const bySubject = {};
-    for (const row of results.items) {
-      const key = row.subject_name || "Unknown";
-      bySubject[key] = bySubject[key] || {
-        subject: key,
-        total: 0,
-        count: 0,
-        passes: 0,
-      };
-      bySubject[key].total += Number(row.total || 0);
-      bySubject[key].count += 1;
-      if (Number(row.total || 0) >= 40) bySubject[key].passes += 1;
-    }
-    return Object.values(bySubject)
-      .map((item) => ({
-        subject: item.subject,
-        average: item.count
-          ? Math.round((item.total / item.count) * 10) / 10
-          : 0,
-        entries: item.count,
-        passRate: item.count ? Math.round((item.passes / item.count) * 100) : 0,
-      }))
-      .sort((a, b) => b.average - a.average);
-  }, [results.items]);
+  const academic = useMemo(
+    () => summarizeSubjectResults(results.items.filter((item) => !apiMode || item.status === "approved"), school?.grading_scale),
+    [apiMode, results.items, school?.grading_scale],
+  );
+  const academicRows = apiMode ? academicSummary.data?.items || [] : academic;
 
   const attendanceStats = useMemo(() => {
     const counts = { present: 0, absent: 0, late: 0, excused: 0 };
@@ -88,6 +83,10 @@ function ReportsPage() {
   }, [attendance.items]);
 
   const finance = useMemo(() => {
+    if (apiMode) {
+      const summary = financialSummary.data || {};
+      return { billed: Number(summary.total_invoiced || 0), collected: Number(summary.total_collected || 0), balance: Number(summary.outstanding || 0), byCategory: summary.by_category || [], currency: summary.currency || "NGN" };
+    }
     const billed = fees.items.reduce(
       (sum, fee) => sum + Number(fee.amount || 0) - Number(fee.discount || 0),
       0,
@@ -114,7 +113,8 @@ function ReportsPage() {
       balance: Math.max(billed - collected, 0),
       byCategory: Object.values(byCategory),
     };
-  }, [fees.items, payments.items]);
+  }, [apiMode, financialSummary.data, fees.items, payments.items]);
+  const financeMoney = (amount) => new Intl.NumberFormat(undefined, { style: "currency", currency: finance.currency || "NGN", maximumFractionDigits: 2 }).format(Number(amount || 0));
 
   const admissionStats = useMemo(() => {
     const counts = { pending: 0, approved: 0, rejected: 0 };
@@ -249,11 +249,11 @@ function ReportsPage() {
                 {
                   key: "passRate",
                   label: "Pass rate",
-                  render: (row) => `${row.passRate}%`,
+                  render: (row) => row.passRate === null || row.passRate === undefined ? "Not configured" : `${row.passRate}%`,
                 },
               ]}
-              rows={academic}
-              loading={results.isLoading}
+              rows={academicRows}
+              loading={apiMode ? academicSummary.isLoading : results.isLoading}
               emptyTitle="No results for this filter"
               emptyDescription="Enter results for a class and term to see subject performance."
             />
@@ -306,19 +306,19 @@ function ReportsPage() {
               <div className="sp-card p-4">
                 <p className="sp-eyebrow">Billed</p>
                 <p className="mt-1 font-heading text-xl font-bold text-slate-900">
-                  {naira(finance.billed)}
+                  {financeMoney(finance.billed)}
                 </p>
               </div>
               <div className="sp-card p-4">
                 <p className="sp-eyebrow">Collected</p>
                 <p className="mt-1 font-heading text-xl font-bold text-primary">
-                  {naira(finance.collected)}
+                  {financeMoney(finance.collected)}
                 </p>
               </div>
               <div className="sp-card p-4">
                 <p className="sp-eyebrow">Outstanding</p>
                 <p className="mt-1 font-heading text-xl font-bold text-red-600">
-                  {naira(finance.balance)}
+                  {financeMoney(finance.balance)}
                 </p>
               </div>
             </div>
@@ -329,16 +329,16 @@ function ReportsPage() {
                   {
                     key: "billed",
                     label: "Billed",
-                    render: (row) => naira(row.billed),
+                    render: (row) => financeMoney(row.billed),
                   },
                   {
                     key: "balance",
                     label: "Outstanding",
-                    render: (row) => naira(row.balance),
+                    render: (row) => financeMoney(row.balance),
                   },
                 ]}
                 rows={finance.byCategory}
-                loading={fees.isLoading}
+                loading={apiMode ? financialSummary.isLoading : fees.isLoading}
                 emptyTitle="No fee records"
               />
             </div>

@@ -9,7 +9,7 @@ import AccessDenied from "@/components/shared/AccessDenied";
 import { Button } from "@/components/ui/button";
 import { useSchool } from "@/contexts/SchoolContext";
 import { studentProfile } from "@/lib/schoolService";
-import { fullName, naira, shortDate } from "@/lib/format";
+import { fullName, shortDate } from "@/lib/format";
 
 export const Route = createFileRoute("/_authed/fees/$studentId")({
   head: () => ({ meta: [{ title: "Fee statement Â· SchoolPadi" }] }),
@@ -37,11 +37,10 @@ function FeeStatementPage() {
     (sum, fee) => sum + Number(fee.amount || 0) - Number(fee.discount || 0),
     0,
   );
-  const paid = data.payments.reduce(
-    (sum, payment) => sum + Number(payment.amount || 0),
-    0,
-  );
-  const balance = Math.max(billed - paid, 0);
+  const paid = data.fees.reduce((sum, fee) => sum + Number(fee.paid || 0), 0);
+  const balance = data.fees.reduce((sum, fee) => sum + Number(fee.balance || 0), 0);
+  const currency = data.fees?.[0]?.currency || data.payments?.[0]?.currency || "NGN";
+  const money = (amount) => new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 2 }).format(Number(amount || 0));
 
   return (
     <div className="space-y-4">
@@ -73,19 +72,19 @@ function FeeStatementPage() {
         <div className="sp-card p-4">
           <p className="sp-eyebrow">Billed</p>
           <p className="mt-1 font-heading text-lg font-bold text-slate-900">
-            {naira(billed)}
+            {money(billed)}
           </p>
         </div>
         <div className="sp-card p-4">
           <p className="sp-eyebrow">Paid</p>
           <p className="mt-1 font-heading text-lg font-bold text-primary">
-            {naira(paid)}
+            {money(paid)}
           </p>
         </div>
         <div className="sp-card p-4">
           <p className="sp-eyebrow">Balance</p>
           <p className="mt-1 font-heading text-lg font-bold text-red-600">
-            {naira(balance)}
+            {money(balance)}
           </p>
         </div>
       </div>
@@ -107,20 +106,20 @@ function FeeStatementPage() {
             {
               key: "amount",
               label: "Amount",
-              render: (row) => naira(row.amount),
+              render: (row) => money(row.amount),
             },
             {
               key: "discount",
               label: "Discount",
-              render: (row) => naira(row.discount),
+              render: (row) => money(row.discount),
             },
-            { key: "paid", label: "Paid", render: (row) => naira(row.paid) },
+            { key: "paid", label: "Paid", render: (row) => money(row.paid) },
             {
               key: "balance",
               label: "Balance",
               render: (row) => (
                 <span className="font-semibold text-red-600">
-                  {naira(row.balance)}
+                  {money(row.balance)}
                 </span>
               ),
             },
@@ -154,7 +153,7 @@ function FeeStatementPage() {
               key: "amount",
               label: "Amount",
               render: (row) => (
-                <span className="font-semibold">{naira(row.amount)}</span>
+                <span className="font-semibold">{money(row.amount)}</span>
               ),
             },
             {

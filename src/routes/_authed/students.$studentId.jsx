@@ -232,16 +232,17 @@ function StudentProfilePage() {
                 { key: "subject_name", label: "Subject" },
                 { key: "session", label: "Session" },
                 { key: "term", label: "Term" },
-                { key: "ca_score", label: "CA" },
-                { key: "exam_score", label: "Exam" },
+                { key: "ca_score", label: "CA", render: (row) => row.ca_score ?? "—" },
+                { key: "exam_score", label: "Exam", render: (row) => row.exam_score ?? "—" },
                 {
                   key: "total",
                   label: "Total",
                   render: (row) => (
-                    <span className="font-semibold">{row.total}</span>
+                    <span className="font-semibold">{row.total ?? "—"}</span>
                   ),
                 },
-                { key: "grade", label: "Grade" },
+                { key: "grade", label: "Grade", render: (row) => row.grade ?? "—" },
+                { key: "remark", label: "Remark", render: (row) => row.remark ?? "—" },
                 {
                   key: "status",
                   label: "Status",

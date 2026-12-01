@@ -2,6 +2,7 @@ import { DEFAULT_ROLES, resolveDefaultPermissions } from "./permissions.js";
 import { canGrantPermissions, hasPermission } from "./authorization.js";
 import { currentDemoUser } from "./demo-auth.js";
 import { authApi, isApiAuth } from "./authApi.js";
+import { DEFAULT_GRADING_SCALE, gradeFor, totalScore as calculateScoreTotal } from "./grading.js";
 
 // Frontend-only demonstration store. localStorage is editable by the visitor and is not
 // a database, access control boundary, payment processor, or production persistence layer.
@@ -27,13 +28,7 @@ const school = {
   selected_session_id: "session-2025",
   selected_term: "Second Term",
   levels: ["Primary", "Junior Secondary", "Senior Secondary"],
-  grading_scale: [
-    { grade: "A", min: 70, max: 100, remark: "Excellent" },
-    { grade: "B", min: 60, max: 69, remark: "Very good" },
-    { grade: "C", min: 50, max: 59, remark: "Good" },
-    { grade: "D", min: 40, max: 49, remark: "Pass" },
-    { grade: "F", min: 0, max: 39, remark: "Needs improvement" },
-  ],
+  grading_scale: DEFAULT_GRADING_SCALE.map((band) => ({ ...band })),
   fee_note: "Please pay fees through the school bursary.",
 };
 const students = [
@@ -417,13 +412,23 @@ export function saveResource({ resource, record }) {
   }
   if (resource === "students" && (record.first_name !== undefined || record.last_name !== undefined)) next.full_name = [next.first_name, next.last_name].filter(Boolean).join(" ");
   if (resource === "results" && (record.ca_score !== undefined || record.exam_score !== undefined)) {
-    const ca = Number(next.ca_score ?? 0);
-    const exam = Number(next.exam_score ?? 0);
-    if (!Number.isFinite(ca) || ca < 0 || ca > 40) throw new Error("CA score must be between 0 and 40.");
-    if (!Number.isFinite(exam) || exam < 0 || exam > 60) throw new Error("Exam score must be between 0 and 60.");
+    const ca = next.ca_score === null || next.ca_score === undefined ? null : Number(next.ca_score);
+    const exam = next.exam_score === null || next.exam_score === undefined ? null : Number(next.exam_score);
+    if (ca !== null && (!Number.isFinite(ca) || ca < 0 || ca > 40 || Math.abs(ca * 100 - Math.round(ca * 100)) >= 1e-8)) throw new Error("CA score must be between 0 and 40 with at most two decimal places.");
+    if (exam !== null && (!Number.isFinite(exam) || exam < 0 || exam > 60 || Math.abs(exam * 100 - Math.round(exam * 100)) >= 1e-8)) throw new Error("Exam score must be between 0 and 60 with at most two decimal places.");
     next.ca_score = ca;
     next.exam_score = exam;
-    next.total = ca + exam;
+    if (ca !== null && exam !== null) {
+      next.total = calculateScoreTotal(ca, exam);
+      const gradingScale = data.schools.find((row) => row.id === workspaceId)?.grading_scale || DEFAULT_GRADING_SCALE;
+      const band = gradeFor(next.total, gradingScale);
+      next.grade = band.grade;
+      next.remark = band.remark;
+    } else {
+      next.total = null;
+      next.grade = null;
+      next.remark = null;
+    }
   }
   data[key] = existing >= 0 ? list.map((row, index) => index === existing ? next : row) : [next, ...list];
   if (resource === "sessions" && next.status === "active") {
@@ -642,10 +647,11 @@ export function reportCardData({ studentId, classId, session, term }) {
   const d = readData(); const schoolId = accountSchoolId(d); const period = academicContextFor(d, schoolId); session ||= period?.session; term ||= period?.term;
   const student = d.students.find((row) => row.id === studentId && row.school_id === schoolId && (!classId || row.class_id === classId));
   if (!student) return { student: null, results: [] };
-  const gradingScale = d.schools.find((row) => row.id === schoolId)?.grading_scale || [];
+  const gradingScale = d.schools.find((row) => row.id === schoolId)?.grading_scale || DEFAULT_GRADING_SCALE;
   const cardResults = d.results.filter((row) => row.school_id === schoolId && row.student_id === studentId && (!session || row.session === session) && (!term || row.term === term)).map((row) => {
-    const total = Number(row.ca_score || 0) + Number(row.exam_score || 0);
-    const grade = gradingScale.find((item) => total >= Number(item.min) && total <= Number(item.max));
+    const complete = row.ca_score !== null && row.ca_score !== undefined && row.exam_score !== null && row.exam_score !== undefined;
+    const total = complete ? calculateScoreTotal(row.ca_score, row.exam_score) : null;
+    const grade = total === null ? null : gradeFor(total, gradingScale);
     return { ...row, total, grade: grade?.grade || "—", remark: grade?.remark || "" };
   });
   const classMembers = d.students.filter((row) => row.school_id === schoolId && row.class_id === student.class_id);

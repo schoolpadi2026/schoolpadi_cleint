@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useDemoFn } from "@/hooks/useDemoFn";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Banknote, Plus, Receipt, Trash2, Wallet } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Banknote, Plus, Receipt, Trash2, Undo2, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import PageHeader from "@/components/shared/PageHeader";
 import DataTable from "@/components/shared/DataTable";
@@ -22,11 +22,11 @@ import {
 } from "@/hooks/useResource";
 import useDebounced from "@/hooks/useDebounced";
 import { useSchool } from "@/contexts/SchoolContext";
-import { recordPayment } from "@/lib/schoolService";
+import { generateClassInvoices, listFinanceCategories, financeSettings, financeSummary, recordPayment, reversePaymentRecord } from "@/lib/schoolService";
+import { isApiAuth } from "@/lib/authApi";
 import {
   FEE_CATEGORIES,
   fullName,
-  naira,
   shortDate,
   todayISO,
 } from "@/lib/format";
@@ -37,6 +37,7 @@ export const Route = createFileRoute("/_authed/fees/")({
 });
 
 function FeesPage() {
+  const apiMode = isApiAuth();
   const { can, roleKey, schoolId, academicContext } = useSchool();
   const periodConfigured = Boolean(academicContext?.session && academicContext?.term);
   const periodOpen = Boolean(academicContext?.isActive);
@@ -47,15 +48,23 @@ function FeesPage() {
   const [structureDialog, setStructureDialog] = useState(null);
   const [billing, setBilling] = useState(null);
   const [paymentDialog, setPaymentDialog] = useState(null);
+  const [reversalDialog, setReversalDialog] = useState(null);
   const [toDelete, setToDelete] = useState(null);
   const debouncedSearch = useDebounced(search);
   const queryClient = useQueryClient();
   const pay = useDemoFn(recordPayment);
+  const financeConfig = useQuery({ queryKey: ["finance-settings", schoolId], queryFn: financeSettings, enabled: apiMode && Boolean(schoolId) });
+  const feeCategories = useQuery({ queryKey: ["finance-categories", schoolId], queryFn: listFinanceCategories, enabled: apiMode && Boolean(schoolId) });
+  const currency = financeConfig.data?.currency || "NGN";
+  const money = (amount) => new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 2 }).format(Number(amount || 0));
 
   const allowed = can("fees.view");
-  const filter = useMemo(() => (status ? { status } : {}), [status]);
+  const periodFilter = useMemo(() => ({ ...(academicContext?.sessionId ? { academic_session_id: academicContext.sessionId } : {}), ...(academicContext?.termId ? { academic_term_id: academicContext.termId } : {}) }), [academicContext?.sessionId, academicContext?.termId]);
+  const filter = useMemo(() => ({ ...periodFilter, ...(status ? { status } : {}) }), [periodFilter, status]);
+  const financeTotals = useQuery({ queryKey: ["finance-summary", schoolId, academicContext?.sessionId, academicContext?.termId], queryFn: () => financeSummary(periodFilter), enabled: apiMode && allowed && Boolean(schoolId) });
   const structures = useResource("feeStructures", {
     search: debouncedSearch,
+    filter: periodFilter,
     limit: 100,
     enabled: allowed && !isParent,
   });
@@ -67,6 +76,7 @@ function FeesPage() {
   });
   const payments = useResource("payments", {
     search: debouncedSearch,
+    filter: periodFilter,
     limit: 200,
     enabled: allowed,
   });
@@ -86,31 +96,44 @@ function FeesPage() {
     mutationFn: (values) =>
       pay({ data: { ...values } }),
     onSuccess: (payment) => {
-      if (payment.status === "failed") toast.error("Demo payment declined; no balance was changed.");
-      else toast.success("Demo payment recorded and applied to outstanding fees");
+      if (!apiMode && payment.status === "failed") toast.error("Demo payment declined; no balance was changed.");
+      else toast.success(apiMode ? "Payment recorded and allocated to outstanding invoices" : "Demo payment recorded and applied to outstanding fees");
       queryClient.invalidateQueries({ queryKey: ["res", schoolId] });
       queryClient.invalidateQueries({ queryKey: ["summary", schoolId] });
+      queryClient.invalidateQueries({ queryKey: ["finance-summary", schoolId] });
       setPaymentDialog(null);
     },
     onError: (error) =>
       toast.error(error?.message || "Could not record the payment"),
   });
+  const reversalMutation = useMutation({
+    mutationFn: ({ paymentId, reason }) => reversePaymentRecord({ paymentId, reason }),
+    onSuccess: async () => {
+      toast.success("Payment reversed and invoice allocations updated");
+      await queryClient.invalidateQueries({ queryKey: ["res", schoolId] });
+      await queryClient.invalidateQueries({ queryKey: ["summary", schoolId] });
+      await queryClient.invalidateQueries({ queryKey: ["finance-summary", schoolId] });
+      setReversalDialog(null);
+    },
+    onError: (error) => toast.error(error?.message || "Could not reverse payment"),
+  });
 
   const totals = useMemo(() => {
+    if (apiMode) return { billed: financeTotals.data?.total_invoiced || "0.00", balance: financeTotals.data?.outstanding || "0.00", collected: financeTotals.data?.total_collected || "0.00" };
     const billed = studentFees.items.reduce(
-      (sum, fee) => sum + Number(fee.amount || 0) - Number(fee.discount || 0),
+      (sum, fee) => sum + (["cancelled", "draft"].includes(fee.status) ? 0 : Number(fee.amount || 0) - Number(fee.discount || 0)),
       0,
     );
     const balance = studentFees.items.reduce(
-      (sum, fee) => sum + Number(fee.balance || 0),
+      (sum, fee) => sum + (["cancelled", "draft"].includes(fee.status) ? 0 : Number(fee.balance || 0)),
       0,
     );
     const collected = payments.items.reduce(
-      (sum, p) => sum + Number(p.amount || 0),
+      (sum, p) => sum + (p.status === "reversed" ? 0 : Number(p.amount || 0)),
       0,
     );
     return { billed, balance, collected };
-  }, [studentFees.items, payments.items]);
+  }, [apiMode, financeTotals.data, studentFees.items, payments.items]);
 
   if (!allowed) return <AccessDenied module="fees and payments" />;
 
@@ -134,7 +157,7 @@ function FeesPage() {
       name: "category",
       label: "Category",
       type: "select",
-      options: FEE_CATEGORIES,
+      options: apiMode ? (feeCategories.data || []).filter((item) => item.status === "active").map((item) => ({ value: item.name, label: item.name })) : FEE_CATEGORIES,
     },
     { name: "class_id", label: "Class", type: "select", options: classOptions },
     { name: "amount", label: "Amount (â‚¦)", type: "number", required: true },
@@ -173,11 +196,15 @@ function FeesPage() {
     const targets = students.items.filter(
       (s) => s.class_id === values.class_id,
     );
-    if (!targets.length) {
+    if (!apiMode && !targets.length) {
       toast.error("No students in that class yet");
       return;
     }
-    for (const student of targets) {
+    let billedCount = targets.length;
+    if (apiMode) {
+      const result = await generateClassInvoices({ classId: values.class_id, feeStructureId: structure.id, dueDate: values.due_date });
+      billedCount = result?.count || 0;
+    } else for (const student of targets) {
       await saveStudentFee.mutateAsync({
         student_id: student.id,
         student_name: fullName(student),
@@ -193,8 +220,11 @@ function FeesPage() {
       });
     }
     toast.success(
-      `Billed ${targets.length} student${targets.length === 1 ? "" : "s"}`,
+      `Billed ${billedCount} student${billedCount === 1 ? "" : "s"}`,
     );
+    queryClient.invalidateQueries({ queryKey: ["res", schoolId] });
+    queryClient.invalidateQueries({ queryKey: ["summary", schoolId] });
+    queryClient.invalidateQueries({ queryKey: ["finance-summary", schoolId] });
     setBilling(null);
   };
 
@@ -214,7 +244,7 @@ function FeesPage() {
               disabled={!periodConfigured || !periodOpen}
               title={!periodOpen ? "Select an open academic period to record a payment" : undefined}
               onClick={() =>
-                setPaymentDialog({ method: "Cash", paidOn: todayISO() })
+                setPaymentDialog({ method: "Cash", paidOn: todayISO(), idempotencyKey: globalThis.crypto.randomUUID() })
               }
               className="gap-1.5"
             >
@@ -232,19 +262,19 @@ function FeesPage() {
         <div className="sp-card p-4">
           <p className="sp-eyebrow">Billed</p>
           <p className="mt-1 font-heading text-xl font-bold text-slate-900">
-            {naira(totals.billed)}
+            {money(totals.billed)}
           </p>
         </div>
         <div className="sp-card p-4">
           <p className="sp-eyebrow">Collected</p>
           <p className="mt-1 font-heading text-xl font-bold text-primary">
-            {naira(totals.collected)}
+            {money(totals.collected)}
           </p>
         </div>
         <div className="sp-card p-4">
           <p className="sp-eyebrow">Outstanding</p>
           <p className="mt-1 font-heading text-xl font-bold text-red-600">
-            {naira(totals.balance)}
+            {money(totals.balance)}
           </p>
         </div>
       </div>
@@ -274,7 +304,7 @@ function FeesPage() {
                   placeholder="Search fee structures"
                   className="sm:max-w-xs"
                 />
-                {can("fees.create") ? (
+                {can("fees.manage_structures") || can("fees.create") ? (
                   <Button
                     size="sm"
                     disabled={!periodConfigured || !periodOpen}
@@ -315,7 +345,7 @@ function FeesPage() {
                     key: "amount",
                     label: "Amount",
                     render: (row) => (
-                      <span className="font-semibold">{naira(row.amount)}</span>
+                      <span className="font-semibold">{money(row.amount)}</span>
                     ),
                   },
                   { key: "session", label: "Session" },
@@ -333,7 +363,7 @@ function FeesPage() {
                     cellClassName: "text-right",
                     render: (row) => (
                       <div className="flex justify-end gap-1">
-                        {can("fees.create") ? (
+                        {can("fees.manage_structures") || can("fees.create") ? (
                           <Button
                             size="sm"
                             variant="outline"
@@ -344,7 +374,7 @@ function FeesPage() {
                             Bill class
                           </Button>
                         ) : null}
-                        {can("fees.delete") ? (
+                        {can("fees.manage_structures") || can("fees.delete") ? (
                           <Button
                             variant="ghost"
                             size="icon"
@@ -418,19 +448,19 @@ function FeesPage() {
                 {
                   key: "amount",
                   label: "Billed",
-                  render: (row) => naira(row.amount),
+                  render: (row) => money(row.amount),
                 },
                 {
                   key: "paid",
                   label: "Paid",
-                  render: (row) => naira(row.paid),
+                  render: (row) => money(row.paid),
                 },
                 {
                   key: "balance",
                   label: "Balance",
                   render: (row) => (
                     <span className="font-semibold text-red-600">
-                      {naira(row.balance)}
+                      {money(row.balance)}
                     </span>
                   ),
                 },
@@ -488,7 +518,7 @@ function FeesPage() {
                   label: "Amount",
                   render: (row) => (
                     <span className="font-semibold text-primary">
-                      {naira(row.amount)}
+                      {money(row.amount)}
                     </span>
                   ),
                 },
@@ -502,6 +532,18 @@ function FeesPage() {
                   label: "Reference",
                   render: (row) => row.reference || "â€”",
                 },
+                {
+                  key: "status",
+                  label: "Status",
+                  render: (row) => <StatusBadge status={row.status || "recorded"} />,
+                },
+                ...(apiMode && can("fees.reverse_payment") ? [{
+                  key: "actions",
+                  label: "",
+                  className: "text-right",
+                  cellClassName: "text-right",
+                  render: (row) => row.status === "recorded" ? <Button variant="outline" size="sm" className="h-8 gap-1 text-[11px]" onClick={() => setReversalDialog({ payment: row })}><Undo2 className="h-3 w-3" /> Reverse</Button> : null,
+                }] : []),
                 {
                   key: "recorded_by",
                   label: "Recorded by",
@@ -533,7 +575,7 @@ function FeesPage() {
         open={Boolean(billing)}
         onOpenChange={(open) => !open && setBilling(null)}
         title={`Bill class Â· ${billing?.name || ""}`}
-        description={`Each student in the class is billed ${naira(billing?.amount || 0)}.`}
+        description={`Each student in the class is billed ${money(billing?.amount || 0)}.`}
         fields={[
           {
             name: "class_id",
@@ -542,8 +584,9 @@ function FeesPage() {
             options: classOptions,
             required: true,
           },
+          { name: "due_date", label: "Due date", type: "date", required: true },
         ]}
-        initialValues={{ class_id: billing?.class_id }}
+        initialValues={{ class_id: billing?.class_id, due_date: billing?.effective_to || todayISO() }}
         onSubmit={handleBillClass}
         pending={saveStudentFee.isPending}
         submitLabel="Bill students"
@@ -553,7 +596,7 @@ function FeesPage() {
         open={Boolean(paymentDialog)}
         onOpenChange={(open) => !open && setPaymentDialog(null)}
         title="Record a payment"
-        description="Simulated only. Enter reference DECLINE to demonstrate a declined payment; no money is charged."
+        description={apiMode ? "Record a payment received by the school. It will be allocated to the student's oldest outstanding invoices." : "Simulated only. Enter reference DECLINE to demonstrate a declined payment; no money is charged."}
         fields={[
           {
             name: "studentId",
@@ -565,7 +608,7 @@ function FeesPage() {
           },
           {
             name: "amount",
-            label: "Amount (â‚¦)",
+            label: `Amount (${currency})`,
             type: "number",
             required: true,
           },
@@ -588,6 +631,17 @@ function FeesPage() {
         }
         pending={paymentMutation.isPending}
         submitLabel="Record payment"
+      />
+
+      <RecordDialog
+        open={Boolean(reversalDialog)}
+        onOpenChange={(open) => !open && setReversalDialog(null)}
+        title="Reverse payment"
+        description={`Reverse payment ${reversalDialog?.payment?.reference || ""}. Its invoice allocations will be reversed and the reason retained in the audit history.`}
+        fields={[{ name: "reason", label: "Reason for reversal", type: "textarea", required: true }]}
+        onSubmit={({ reason }) => reversalMutation.mutateAsync({ paymentId: reversalDialog.payment.id, reason })}
+        pending={reversalMutation.isPending}
+        submitLabel="Reverse payment"
       />
 
       <ConfirmDialog

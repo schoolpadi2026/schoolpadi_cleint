@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useDemoFn } from "@/hooks/useDemoFn";
 import { ArrowLeft, Printer } from "lucide-react";
 import PageHeader from "@/components/shared/PageHeader";
 import AccessDenied from "@/components/shared/AccessDenied";
@@ -10,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/useResource";
 import { useSchool } from "@/contexts/SchoolContext";
 import { reportCardData } from "@/lib/schoolService";
+import { isApiAuth } from "@/lib/authApi";
 import { fullName, shortDate } from "@/lib/format";
 
 export const Route = createFileRoute("/_authed/results/report-cards")({
@@ -23,7 +23,7 @@ function ReportCardsPage() {
   const [studentId, setStudentId] = useState("");
   const session = academicContext?.session || "";
   const term = academicContext?.term || "";
-  const fetchCard = useDemoFn(reportCardData);
+  const apiMode = isApiAuth();
 
   const allowed = can("results.view");
   const classes = useResource("classes", { limit: 100, enabled: allowed });
@@ -39,14 +39,11 @@ function ReportCardsPage() {
       schoolId,
       classId,
       studentId,
-      session,
-      term,
+      academicContext?.sessionId,
+      academicContext?.termId,
     ],
-    queryFn: () =>
-      fetchCard({
-        data: { classId, studentId, session, term },
-      }),
-    enabled: Boolean(schoolId && studentId && session && term),
+    queryFn: () => reportCardData(apiMode ? { classId, studentId, academicTermId: academicContext?.termId } : { classId, studentId, session, term }),
+    enabled: Boolean(schoolId && studentId && (apiMode ? academicContext?.termId : session && term)),
   });
 
   if (!allowed) return <AccessDenied module="report cards" />;
