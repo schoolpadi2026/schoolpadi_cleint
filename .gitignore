@@ -10,10 +10,10 @@ npm-debug.log*
 node_modules
 *.local
 
-# build output. The Cloudflare Vite plugin emits dist/{client,server} plus the
-# .wrangler/deploy redirect the Base44 publish reads; every build regenerates
-# all of them.
+# generated frontend and deployment output
 dist
+.output
+.vercel
 .wrangler
 .tanstack
 .dev.vars*

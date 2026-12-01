@@ -7,6 +7,8 @@ export default [
     ignores: [
       "node_modules",
       "dist",
+      ".output/**",
+      ".vercel/**",
       ".wrangler",
       ".tanstack",
       "src/routeTree.gen.ts",
